@@ -31,8 +31,8 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/DebugLog.h"
 #include "llvm/Support/Error.h"
-#include "llvm/Support/LibraryOptionsContext.h"
 #include "llvm/Support/FormatVariadic.h"
+#include "llvm/Support/LibraryOptionsContext.h"
 #include "llvm/Support/ToolOutputFile.h"
 #include "llvm/TargetParser/Host.h"
 #include "llvm/TargetParser/SubtargetFeature.h"
@@ -265,16 +265,6 @@ ExecutionEngine::create(Operation *m, const ExecutionEngineOptions &options,
 
     tmBuilderOrError->getOptions().MCOptions.LibraryOptions =
         options.libraryOptions;
-    // Use PC-relative addressing for JIT code and GOT entries for symbols in
-    // the host process, which may be more than 2 GiB from the JIT allocation.
-    // Medium selects medany on RISC-V64. On LoongArch64 it preserves the
-    // backend default and allows longer-range calls than Small.
-    if (tmBuilderOrError->getTargetTriple().getArch() == Triple::riscv64 ||
-        tmBuilderOrError->getTargetTriple().getArch() == Triple::loongarch64) {
-      tmBuilderOrError->setRelocationModel(llvm::Reloc::PIC_);
-      tmBuilderOrError->setCodeModel(llvm::CodeModel::Medium);
-    }
-
     auto tmOrError = tmBuilderOrError->createTargetMachine();
     if (!tmOrError)
       return tmOrError.takeError();
@@ -287,9 +277,10 @@ ExecutionEngine::create(Operation *m, const ExecutionEngineOptions &options,
   // (set-up by callers of this method). It could also be passed to the
   // translation or dialect conversion instead of this.
   setupTargetTripleAndDataLayout(llvmModule.get(), tm.get());
-  if (options.sectionMemoryMapper &&
-      (llvmModule->getTargetTriple().getArch() == Triple::riscv64 ||
-       llvmModule->getTargetTriple().getArch() == Triple::loongarch64))
+  using JITLinkPolicy = JITTargetMachineBuilder::JITLinkPolicy;
+  auto linkerPolicy =
+      JITTargetMachineBuilder::getJITLinkPolicy(llvmModule->getTargetTriple());
+  if (options.sectionMemoryMapper && linkerPolicy == JITLinkPolicy::Required)
     return makeStringError(
         llvm::formatv("sectionMemoryMapper is not supported for target {0}: "
                       "this target requires JITLink, but sectionMemoryMapper "
@@ -342,42 +333,9 @@ ExecutionEngine::create(Operation *m, const ExecutionEngineOptions &options,
   auto objectLinkingLayerCreator =
       [&](ExecutionSession &session,
           llvm::jitlink::JITLinkMemoryManager &memMgr) {
-        // Match the target/format selection in
-        // LLJITBuilderState::prepareForConstruction.
-        // Targets without JITLink support continue to use RuntimeDyld.
         const llvm::Triple &targetTriple = llvmModule->getTargetTriple();
-        bool useJITLink = false;
-        switch (targetTriple.getArch()) {
-        case Triple::riscv64:
-        case Triple::loongarch64:
-          useJITLink = true;
-          break;
-        case Triple::aarch64:
-          useJITLink = !targetTriple.isOSBinFormatCOFF();
-          break;
-        case Triple::arm:
-        case Triple::armeb:
-        case Triple::thumb:
-        case Triple::thumbeb:
-          useJITLink = targetTriple.isOSBinFormatELF();
-          break;
-        case Triple::ppc64:
-          useJITLink = targetTriple.isPPC64ELFv2ABI();
-          break;
-        case Triple::ppc64le:
-          useJITLink = targetTriple.isOSBinFormatELF();
-          break;
-        case Triple::x86_64:
-          useJITLink = !targetTriple.isOSBinFormatCOFF();
-          break;
-        default:
-          break;
-        }
-
-        // SectionMemoryManager mappers require RuntimeDyld. Notification
-        // options do not affect linker selection.
-        if (options.sectionMemoryMapper)
-          useJITLink = false;
+        bool useJITLink = linkerPolicy != JITLinkPolicy::Disabled &&
+                          !options.sectionMemoryMapper;
 
         std::unique_ptr<llvm::orc::ObjectLayer> objectLayer;
 

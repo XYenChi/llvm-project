@@ -16,8 +16,8 @@
 #include "mlir/Target/LLVMIR/Dialect/OpenMP/OpenMPToLLVMIRTranslation.h"
 #include "llvm/ExecutionEngine/Orc/JITTargetMachineBuilder.h"
 #include "llvm/ExecutionEngine/Orc/Mangling.h"
-#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/CodeGen.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/TargetSelect.h"
 
 using namespace mlir;
@@ -44,18 +44,10 @@ mlirExecutionEngineCreate(MlirModule op, int optLevel, int numPaths,
     consumeError(tmBuilderOrError.takeError());
     return MlirExecutionEngine{nullptr};
   }
-  const auto &targetTriple = tmBuilderOrError->getTargetTriple();
-  bool usePICForJIT = targetTriple.getArch() == llvm::Triple::riscv64 ||
-                      targetTriple.getArch() == llvm::Triple::loongarch64;
-  if (enablePIC || usePICForJIT)
+  if (enablePIC)
     tmBuilderOrError->setRelocationModel(llvm::Reloc::PIC_);
   tmBuilderOrError->getOptions().MCOptions.LibraryOptions =
       &llvm::cl::getCAPILibraryOptions();
-  // Medium selects medany on RISC-V64. On LoongArch64 it preserves the
-  // backend default and allows longer-range calls than Small. PIC uses GOT
-  // entries for host symbols.
-  if (usePICForJIT)
-    tmBuilderOrError->setCodeModel(llvm::CodeModel::Medium);
   auto tmOrError = tmBuilderOrError->createTargetMachine();
   if (!tmOrError) {
     consumeError(tmOrError.takeError());

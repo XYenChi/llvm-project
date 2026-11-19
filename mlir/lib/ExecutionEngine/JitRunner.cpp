@@ -378,17 +378,6 @@ int mlir::JitRunnerMain(int argc, char **argv, const DialectRegistry &registry,
     tmBuilderOrError->getTargetTriple().setArchName(options.mArch);
   }
 
-  // Use PC-relative addressing for JIT code and GOT entries for symbols in
-  // the host process, which may be more than 2 GiB from the JIT allocation.
-  // Medium selects medany on RISC-V64. On LoongArch64 it preserves the
-  // backend default and allows longer-range calls than Small.
-  if (tmBuilderOrError->getTargetTriple().getArch() == llvm::Triple::riscv64 ||
-      tmBuilderOrError->getTargetTriple().getArch() ==
-          llvm::Triple::loongarch64) {
-    tmBuilderOrError->setRelocationModel(llvm::Reloc::PIC_);
-    tmBuilderOrError->setCodeModel(llvm::CodeModel::Medium);
-  }
-
   // Build TargetMachine
   tmBuilderOrError->getOptions().MCOptions.LibraryOptions = &libraryOptions;
   auto tmOrError = tmBuilderOrError->createTargetMachine();
